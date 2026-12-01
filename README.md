@@ -24,41 +24,41 @@ Synthflow MCP server is a [Model Context Protocol](https://modelcontextprotocol.
 
 The server registers 17 tools.
 
-| Tool | What it does |
-| --- | --- |
-| `who_am_i` | Account analytics and usage summary. |
-| `list_agents` | List voice agents. |
-| `get_agent` | Get an agent by ID. |
-| `create_agent` | Create a voice agent (outbound, inbound or widget). |
-| `update_agent` | Update an agent's name, prompt or voice. |
-| `delete_agent` | Delete an agent. |
-| `list_phone_numbers` | List provisioned numbers. |
-| `get_phone_number` | Get a number by ID. |
-| `provision_phone_number` | Provision a new number. |
-| `assign_agent_to_number` | Assign an agent to a phone number. |
-| `list_calls` | List calls, optionally filtered by agent. |
-| `get_call` | Get a call by ID. |
-| `get_call_transcript` | Get the full transcript for a call. |
-| `initiate_call` | Start an outbound call. |
-| `list_knowledge_bases` | List knowledge bases. |
-| `create_knowledge_base` | Create a knowledge base. |
-| `get_analytics` | Get analytics, optionally for a date range (YYYY-MM-DD). |
+| Tool                     | What it does                                             |
+| ------------------------ | -------------------------------------------------------- |
+| `who_am_i`               | Account analytics and usage summary.                     |
+| `list_agents`            | List voice agents.                                       |
+| `get_agent`              | Get an agent by ID.                                      |
+| `create_agent`           | Create a voice agent (outbound, inbound or widget).      |
+| `update_agent`           | Update an agent's name, prompt or voice.                 |
+| `delete_agent`           | Delete an agent.                                         |
+| `list_phone_numbers`     | List provisioned numbers.                                |
+| `get_phone_number`       | Get a number by ID.                                      |
+| `provision_phone_number` | Provision a new number.                                  |
+| `assign_agent_to_number` | Assign an agent to a phone number.                       |
+| `list_calls`             | List calls, optionally filtered by agent.                |
+| `get_call`               | Get a call by ID.                                        |
+| `get_call_transcript`    | Get the full transcript for a call.                      |
+| `initiate_call`          | Start an outbound call.                                  |
+| `list_knowledge_bases`   | List knowledge bases.                                    |
+| `create_knowledge_base`  | Create a knowledge base.                                 |
+| `get_analytics`          | Get analytics, optionally for a date range (YYYY-MM-DD). |
 
 ### Prompts and resources
 
 The server also registers three prompts and three resources.
 
-| Prompt | What it does |
-| --- | --- |
+| Prompt                        | What it does                                                           |
+| ----------------------------- | ---------------------------------------------------------------------- |
 | `setup_offhours_intake_agent` | Step-by-step guide to configure an inbound agent for off-hours intake. |
-| `triage_recent_calls` | Reviews and triages recent calls for one agent (`agent_id`). |
-| `review_agent_performance` | Analyzes analytics to assess agent effectiveness and call quality. |
+| `triage_recent_calls`         | Reviews and triages recent calls for one agent (`agent_id`).           |
+| `review_agent_performance`    | Analyzes analytics to assess agent effectiveness and call quality.     |
 
-| Resource | What it provides |
-| --- | --- |
-| `synthflow://agents` | All voice agents in the account, as JSON reference data. |
-| `synthflow://phone_numbers` | All provisioned phone numbers, as JSON reference data. |
-| `synthflow://security-notes` | Security notes for the server. |
+| Resource                     | What it provides                                         |
+| ---------------------------- | -------------------------------------------------------- |
+| `synthflow://agents`         | All voice agents in the account, as JSON reference data. |
+| `synthflow://phone_numbers`  | All provisioned phone numbers, as JSON reference data.   |
+| `synthflow://security-notes` | Security notes for the server.                           |
 
 ## Requirements
 
@@ -94,20 +94,20 @@ Restart the MCP server after changing the key. Server messages that say to run `
 
 The server reads these variables:
 
-| Variable | Required | Default | Purpose |
-| --- | --- | --- | --- |
-| `SYNTHFLOW_API_KEY` | Yes (saved by setup) | Keyring, then `~/.synthflow-mcp/.env` | Synthflow API key. A value already in the process environment is used as is, and keyring and file lookup are skipped. |
-| `SYNTHFLOW_MCP_USE_KEYRING` | No | `1` | Set to `0`, `false`, `no` or `off` to skip the operating system keyring and use the `.env` file. |
+| Variable                    | Required             | Default                               | Purpose                                                                                                               |
+| --------------------------- | -------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `SYNTHFLOW_API_KEY`         | Yes (saved by setup) | Keyring, then `~/.synthflow-mcp/.env` | Synthflow API key. A value already in the process environment is used as is, and keyring and file lookup are skipped. |
+| `SYNTHFLOW_MCP_USE_KEYRING` | No                   | `1`                                   | Set to `0`, `false`, `no` or `off` to skip the operating system keyring and use the `.env` file.                      |
 
 ### Credential storage
 
 By default your API key (`SYNTHFLOW_API_KEY`) is stored in your operating system's native secret store via the cross-platform [`keyring`](https://github.com/jaraco/keyring) library:
 
-| OS | Backend |
-| --- | --- |
-| macOS | Keychain |
-| Windows | Credential Manager |
-| Linux | Secret Service (GNOME Keyring / KWallet) |
+| OS      | Backend                                  |
+| ------- | ---------------------------------------- |
+| macOS   | Keychain                                 |
+| Windows | Credential Manager                       |
+| Linux   | Secret Service (GNOME Keyring / KWallet) |
 
 The secret is saved under the service name `synthflow-mcp`. Nothing is written to disk in clear text. To update the key, re-run `uv run synthflow-mcp-setup`.
 
@@ -132,7 +132,13 @@ Add the server to Claude Desktop's configuration file (`~/Library/Application Su
   "mcpServers": {
     "synthflow": {
       "command": "uv",
-      "args": ["run", "--locked", "--directory", "/absolute/path/to/synthflow-mcp", "synthflow-mcp"]
+      "args": [
+        "run",
+        "--locked",
+        "--directory",
+        "/absolute/path/to/synthflow-mcp",
+        "synthflow-mcp"
+      ]
     }
   }
 }
@@ -146,13 +152,13 @@ Stdio is the default. Set `SYNTHFLOW_MCP_TRANSPORT=streamable-http` to serve the
 
 > **Security: this endpoint has no authentication and no TLS.** Anyone who can reach the port can run every tool, including write and delete tools, with this server's vendor credentials. Keep the default loopback bind (`127.0.0.1`), or put the server behind an authenticating TLS proxy on a private network. `SYNTHFLOW_MCP_ALLOWED_HOSTS` and `SYNTHFLOW_MCP_ALLOWED_ORIGINS` protect against browser DNS rebinding, not against direct callers. A proxy in front of it needs connection and idle timeouts: a legacy-style `GET /mcp` with `Accept: text/event-stream` holds a stream open until the client disconnects.
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `SYNTHFLOW_MCP_TRANSPORT` | `stdio` | `stdio` or `streamable-http`. An empty value selects `stdio`. |
-| `SYNTHFLOW_MCP_HOST` | `127.0.0.1` | Bind address. An empty value selects `127.0.0.1`. Exactly `127.0.0.1`, `localhost` and `::1` use the SDK's built-in Host and Origin checks; any other spelling requires `SYNTHFLOW_MCP_ALLOWED_HOSTS`. |
-| `PORT` | `8080` | Port; must be an integer. |
-| `SYNTHFLOW_MCP_ALLOWED_HOSTS` | unset | Comma-separated `Host` header values accepted on a non-loopback bind, such as `mcp.example.com:8080` or `mcp.example.com:*`. |
-| `SYNTHFLOW_MCP_ALLOWED_ORIGINS` | unset | Comma-separated `Origin` values accepted on a non-loopback bind, such as `https://client.example.com`. Requests without an `Origin` header are accepted. |
+| Variable                        | Default     | Purpose                                                                                                                                                                                                |
+| ------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SYNTHFLOW_MCP_TRANSPORT`       | `stdio`     | `stdio` or `streamable-http`. An empty value selects `stdio`.                                                                                                                                          |
+| `SYNTHFLOW_MCP_HOST`            | `127.0.0.1` | Bind address. An empty value selects `127.0.0.1`. Exactly `127.0.0.1`, `localhost` and `::1` use the SDK's built-in Host and Origin checks; any other spelling requires `SYNTHFLOW_MCP_ALLOWED_HOSTS`. |
+| `PORT`                          | `8080`      | Port; must be an integer.                                                                                                                                                                              |
+| `SYNTHFLOW_MCP_ALLOWED_HOSTS`   | unset       | Comma-separated `Host` header values accepted on a non-loopback bind, such as `mcp.example.com:8080` or `mcp.example.com:*`.                                                                           |
+| `SYNTHFLOW_MCP_ALLOWED_ORIGINS` | unset       | Comma-separated `Origin` values accepted on a non-loopback bind, such as `https://client.example.com`. Requests without an `Origin` header are accepted.                                               |
 
 Synthflow credentials come from the same configuration as stdio (see [Configuration](#configuration)), never from the request.
 
@@ -166,20 +172,20 @@ Point the MCP client at `http://127.0.0.1:8080/mcp`.
 
 A failed tool call returns an MCP error result (`isError`) with a fixed message. The server never passes a Synthflow response body, a request URL, a credential or a rejected input value back to the client.
 
-| Situation | What the tool returns |
-| --- | --- |
-| Credentials missing | "No Synthflow API key found (SYNTHFLOW_API_KEY). Run synthflow-mcp-setup, then restart the MCP server." |
-| Authentication rejected (HTTP 401) | "Synthflow authentication failed. Check the API key and run synthflow-mcp-setup to replace it; restart the MCP server after setup." |
-| Access denied (HTTP 403) | "Synthflow access denied: the connected account lacks permission for this action (or the authorization expired; re-run synthflow-mcp-setup if so)." |
-| Not found (HTTP 404) | "Synthflow item was not found (HTTP 404)." |
-| Rate limited (HTTP 429) | After the retries below: "Synthflow rate limit reached (HTTP 429). Retry after N seconds." |
-| Any other HTTP error | "Synthflow API error 500: the service encountered an error." The status varies, and the reason is a fixed phrase such as "the request was rejected" or "the service is temporarily unavailable". |
-| Success response that is not valid JSON, or `success: false` | "Synthflow API error 200: the service returned invalid JSON" or "...: the vendor reported that the operation failed". |
-| Timeout or connection failure on a read | "Synthflow request timed out. Retry the read when the connection is available." (or "Synthflow connection failed. ..."). |
-| Timeout or connection failure on a write | "Synthflow request timed out. The outcome is unknown. Check whether the operation completed before retrying." (or "Synthflow connection failed. ..."). |
-| Invalid identifier or empty update | "Invalid argument 'agent_id': use a non-empty plain identifier (ASCII letters, digits, -, _, ., ~); not . or .." or "Supply at least one update field: name, system_prompt, or voice_id." |
-| Invalid arguments | A message such as "Invalid argument 'limit': expected integer between 1 and 200." |
-| Anything else | "Error executing tool" followed by the tool name, with no detail. |
+| Situation                                                    | What the tool returns                                                                                                                                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Credentials missing                                          | "No Synthflow API key found (SYNTHFLOW_API_KEY). Run synthflow-mcp-setup, then restart the MCP server."                                                                                          |
+| Authentication rejected (HTTP 401)                           | "Synthflow authentication failed. Check the API key and run synthflow-mcp-setup to replace it; restart the MCP server after setup."                                                              |
+| Access denied (HTTP 403)                                     | "Synthflow access denied: the connected account lacks permission for this action (or the authorization expired; re-run synthflow-mcp-setup if so)."                                              |
+| Not found (HTTP 404)                                         | "Synthflow item was not found (HTTP 404)."                                                                                                                                                       |
+| Rate limited (HTTP 429)                                      | After the retries below: "Synthflow rate limit reached (HTTP 429). Retry after N seconds."                                                                                                       |
+| Any other HTTP error                                         | "Synthflow API error 500: the service encountered an error." The status varies, and the reason is a fixed phrase such as "the request was rejected" or "the service is temporarily unavailable". |
+| Success response that is not valid JSON, or `success: false` | "Synthflow API error 200: the service returned invalid JSON" or "...: the vendor reported that the operation failed".                                                                            |
+| Timeout or connection failure on a read                      | "Synthflow request timed out. Retry the read when the connection is available." (or "Synthflow connection failed. ...").                                                                         |
+| Timeout or connection failure on a write                     | "Synthflow request timed out. The outcome is unknown. Check whether the operation completed before retrying." (or "Synthflow connection failed. ...").                                           |
+| Invalid identifier or empty update                           | `Invalid argument 'agent_id': use a non-empty plain identifier (ASCII letters, digits, -, _, ., ~); not . or ..` or "Supply at least one update field: name, system_prompt, or voice_id."        |
+| Invalid arguments                                            | A message such as "Invalid argument 'limit': expected integer between 1 and 200."                                                                                                                |
+| Anything else                                                | "Error executing tool" followed by the tool name, with no detail.                                                                                                                                |
 
 Every Synthflow request has a 30-second timeout. On HTTP 429 the server waits for the `Retry-After` interval (whole seconds, 10 when the header is missing or unreadable) and retries, up to 3 times per request and 60 seconds of total waiting; if the next wait would exceed what is left, the tool returns the rate-limit message at once. The server does not retry timeouts, connection failures or 5xx responses.
 

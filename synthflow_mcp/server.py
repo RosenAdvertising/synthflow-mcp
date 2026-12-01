@@ -139,11 +139,7 @@ def _server_version() -> str:
     try:
         return importlib.metadata.version("synthflow-mcp")
     except importlib.metadata.PackageNotFoundError:
-        try:
-            from . import __version__ as pkg_version
-        except ImportError:
-            return "0.0.0+local"
-        return str(pkg_version)
+        return "0.0.0+local"
 
 
 mcp = ActionableMCPServer(
