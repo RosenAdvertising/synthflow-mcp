@@ -54,6 +54,20 @@ def check_path_id(value, parameter: str) -> None:
     _path_id(value, parameter)
 
 
+class RequiredInputError(ToolError, ValueError):
+    """A fixed, safe rejection of a blank required argument."""
+
+    code = "VALIDATION_ERROR"
+
+
+def require_text(value, parameter: str) -> None:
+    """Reject a blank required argument without building a request."""
+    if not isinstance(value, str) or not value.strip():
+        raise RequiredInputError(
+            f"Invalid argument '{parameter}'. Supply a non-blank value."
+        )
+
+
 class MissingCredentialsError(RuntimeError):
     code = "AUTH_FAILED"
 

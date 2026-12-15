@@ -119,6 +119,16 @@ def test_setup_prompt_reads_knowledge_bases_before_creating_one() -> None:
     ]
 
 
+def test_setup_prompt_checks_live_routing_before_replacing_an_assignment() -> None:
+    """Assignment is not reversible here: note the prior agent and check routing first."""
+    text = rendered("setup_offhours_intake_agent")
+    reminder = text.index("time-based or after-hours routing")
+    assert text.index("Before replacing a live assignment") < reminder
+    assert text.index("get_phone_number(") < reminder
+    assert reminder < text.index("assign_agent_to_number(")
+    assert "the server does not save it" in text
+
+
 @pytest.mark.parametrize("firm_name", ["", "Sample Law Group"])
 def test_setup_prompt_requires_the_four_disclosure_lines_in_order(firm_name) -> None:
     arguments = {"firm_name": firm_name} if firm_name else {}

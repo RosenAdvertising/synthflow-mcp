@@ -92,8 +92,28 @@ def _coded(error) -> str:
     return f"{error.code}: {error}"
 
 
+CONFIRM_TYPE_ERROR = (
+    "VALIDATION_ERROR: Invalid argument 'confirm'. Expected boolean true or "
+    "false, not a string or number."
+)
+
+
 class ActionableMCPServer(MCPServer):
     async def call_tool(self, name, arguments, context=None):
+        # Checked on the raw arguments: the SDK parses a JSON-looking string
+        # and pydantic coerces 1 or "yes", so either would otherwise reach the
+        # tool body as an approval the caller never gave as a boolean.
+        if (
+            isinstance(arguments, dict)
+            and "confirm" in arguments
+            and not isinstance(arguments["confirm"], bool)
+            and self._tool_manager.get_tool(name) is not None
+        ):
+            logger.info("Tool call rejected: non-boolean confirm (tool=%s)", name)
+            return CallToolResult(
+                content=[TextContent(type="text", text=CONFIRM_TYPE_ERROR)],
+                is_error=True,
+            )
         try:
             return await super().call_tool(name, arguments, context)
         except UnexpectedToolError as exc:
@@ -114,6 +134,7 @@ class ActionableMCPServer(MCPServer):
                 (
                     client_errors.PathIdentifierError,
                     client_errors.UpdateValidationError,
+                    client_errors.RequiredInputError,
                 ),
             ):
                 raise ToolError(_coded(exc.__cause__)) from None
@@ -354,6 +375,8 @@ def create_agent(
     confirm: Confirm = False,
 ) -> str:
     """Create a new Synthflow voice agent. agent_type: outbound | inbound | widget. Returns a preview and creates nothing unless confirm is true."""
+    client_errors.require_text(name, "name")
+    client_errors.require_text(system_prompt, "system_prompt")
     if not confirm:
         return _preview(
             "create_agent",
@@ -401,8 +424,8 @@ def update_agent(
 ) -> str:
     """Update an existing Synthflow agent's name, prompt, or voice; omitted fields stay unchanged. Returns a preview and changes nothing unless confirm is true."""
     client_errors.validate_agent_update(name, system_prompt, voice_id)
+    client_errors.check_path_id(agent_id, "agent_id")
     if not confirm:
-        client_errors.check_path_id(agent_id, "agent_id")
         fields = {"name": name, "system_prompt": system_prompt, "voice_id": voice_id}
         changed = [key for key, value in fields.items() if value]
         return _preview(
@@ -433,8 +456,8 @@ def update_agent(
 )
 def delete_agent(agent_id: str, confirm: Confirm = False) -> str:
     """Delete a Synthflow agent by ID. Permanent. Returns a preview and deletes nothing unless confirm is true."""
+    client_errors.check_path_id(agent_id, "agent_id")
     if not confirm:
-        client_errors.check_path_id(agent_id, "agent_id")
         return _preview(
             "delete_agent",
             f"Agent {agent_id}",
@@ -492,6 +515,7 @@ def provision_phone_number(
     area_code: str = "", country: str = "US", confirm: Confirm = False
 ) -> str:
     """Create and provision a new phone number in Synthflow. Returns a preview and provisions nothing unless confirm is true."""
+    client_errors.require_text(country, "country")
     if not confirm:
         place = f"area code {area_code}, {country}" if area_code else country
         return _preview(
@@ -522,14 +546,17 @@ def assign_agent_to_number(
     number_id: str, agent_id: str, confirm: Confirm = False
 ) -> str:
     """Update a phone number to assign a specific Synthflow agent to it, replacing the current one. Returns a preview and changes nothing unless confirm is true."""
+    client_errors.check_path_id(number_id, "number_id")
+    client_errors.check_path_id(agent_id, "agent_id")
     if not confirm:
-        client_errors.check_path_id(number_id, "number_id")
         return _preview(
             "assign_agent_to_number",
             f"Phone number {number_id}",
             f"Routes calls on this number to agent {agent_id}, replacing any "
-            "agent assigned to it now.",
-            True,
+            "agent assigned to it now. The prior routing is not saved "
+            "automatically: if you may need to revert, read the number with "
+            "get_phone_number and save the current agent ID first.",
+            False,
             number_id=number_id,
             agent_id=agent_id,
         )
@@ -604,6 +631,8 @@ def initiate_call(
     confirm: Confirm = False,
 ) -> str:
     """Create and initiate an outbound call using a Synthflow agent. name is the recipient's name. Returns a preview and places no call unless confirm is true."""
+    client_errors.check_path_id(agent_id, "agent_id")
+    client_errors.require_text(to_number, "to_number")
     if not confirm:
         return _preview(
             "initiate_call",
@@ -655,6 +684,8 @@ def list_knowledge_bases(
 )
 def create_knowledge_base(name: str, content: str, confirm: Confirm = False) -> str:
     """Create a new knowledge base in Synthflow. It cannot be changed or attached to an agent from this server afterwards. Returns a preview and creates nothing unless confirm is true."""
+    client_errors.require_text(name, "name")
+    client_errors.require_text(content, "content")
     if not confirm:
         return _preview(
             "create_knowledge_base",
@@ -845,11 +876,11 @@ SAFETY_REFERENCE = f"""# Synthflow MCP safety reference and security notes
 
 ## Confirmation before any change
 
-`create_agent`, `update_agent`, `delete_agent`, `provision_phone_number`, `assign_agent_to_number`, `initiate_call` and `create_knowledge_base` take confirm, which defaults to false. Called without it they return status confirmation_required with action, target, effect, reversible and retry_with, and send no request to Synthflow. Show that preview to the user and repeat the call with confirm=true only after the user approves it.
+`create_agent`, `update_agent`, `delete_agent`, `provision_phone_number`, `assign_agent_to_number`, `initiate_call` and `create_knowledge_base` take confirm, which defaults to false. Called without it they return status confirmation_required with action, target, effect, reversible and retry_with, and send no request to Synthflow. Show that preview to the user and repeat the call with confirm=true only after the user approves it. confirm must be a JSON boolean: a string or number such as "true" or 1 is rejected with VALIDATION_ERROR. A blank required argument or an invalid ID is rejected the same way, with or without confirm, before any preview.
 
 The flag is a workflow check, not access control: anything that can reach this server can set it. Restrict who can reach the server in the MCP client configuration and, in HTTP mode, at the network.
 
-Not reversible from this server: `delete_agent`, `initiate_call`, `provision_phone_number`, `create_knowledge_base` and the values overwritten by `update_agent`.
+Not reversible from this server: `delete_agent`, `initiate_call`, `provision_phone_number`, `create_knowledge_base`, the values overwritten by `update_agent` and the routing replaced by `assign_agent_to_number`. The server keeps no copy of the agent a number had before: read it with `get_phone_number` and save the agent ID first if you may need to put it back.
 
 ## Voice agent scripts
 
@@ -912,8 +943,9 @@ Set up an inbound Synthflow voice agent that answers after-hours calls for {firm
 {_disclosure_lines(firm)}
 4. The script collects only the caller's name, callback number, matter type and a short description, and says an attorney will return the call. It never asks for a Social Security number, payment card or bank details.
 5. After the user approves the draft: `create_agent(name=<clear internal name>, system_prompt=<approved script>, agent_type="inbound", greeting_message=<approved greeting>, language=<such as "en-US">, confirm=true)`.
-6. After the user approves the number: `assign_agent_to_number(number_id=<number>, agent_id=<new agent>, confirm=true)`. This replaces any agent already on that number.
-7. Verify: `get_agent(agent_id=<new agent>)` and `get_phone_number(number_id=<number>)`.
+6. Before replacing a live assignment: `get_phone_number(number_id=<number>)` and note the agent on it now, because the server does not save it. Ask the user to check the time-based or after-hours routing for that number first; this tool sets no schedule.
+7. After the user approves the number: `assign_agent_to_number(number_id=<number>, agent_id=<new agent>, confirm=true)`. This replaces any agent already on that number.
+8. Verify: `get_agent(agent_id=<new agent>)` and `get_phone_number(number_id=<number>)`.
 
 ## Coverage
 Each list call returns one page. Start at page=1 with limit={MAX_LIMIT} and raise page by one until a page has fewer rows than limit. If you stop sooner, label the inventory partial and state the pages and rows read for each list.
