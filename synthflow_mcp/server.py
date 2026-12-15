@@ -150,7 +150,12 @@ mcp = ActionableMCPServer(
     "synthflow-mcp",
     title="Synthflow MCP",
     version=_server_version(),
-    instructions="Full access to Synthflow Voice AI: manage agents, phone numbers, calls, transcripts, knowledge bases, and analytics.",
+    instructions=(
+        "List, inspect, create and delete Synthflow voice agents. Update an agent's "
+        "name, system prompt or voice. List, inspect and provision phone numbers "
+        "and assign agents to them. List, inspect and initiate calls and read "
+        "transcripts. List and create knowledge bases. Read account usage and analytics."
+    ),
 )
 
 
@@ -422,10 +427,11 @@ Follow these steps using the synthflow-mcp tools:
    instructions (e.g. "If caller mentions injury or accident, flag as urgent").
 
 4. **Create the agent** — call create_agent with:
-   - agent_type: "inbound"
+   - name: a clear internal name such as "[Firm Name] after-hours intake"
    - system_prompt: Include the firm name, the intake questions to ask, instructions to
      collect caller name + phone + brief case description, and a closing statement that
      the attorney will call back within one business day.
+   - agent_type: "inbound"
    - greeting_message: "Thank you for calling [Firm Name]. Our office is currently closed.
      I can take a message and have an attorney contact you. May I have your name?"
    - language: match the firm's primary client base (e.g. "en-US" or "es-US")
