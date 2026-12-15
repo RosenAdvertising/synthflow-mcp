@@ -1,4 +1,4 @@
-"""Daybreak review probes at the registered MCP or real setup/storage boundary."""
+"""Security probes at the registered MCP or real setup/storage boundary."""
 
 import asyncio
 import os
@@ -107,7 +107,13 @@ def test_explicit_update_reaches_transport(monkeypatch, field, value):
     api._request = Mock(return_value={"ok": True})
     api.patch = Mock(return_value={"ok": True})
     monkeypatch.setattr(server, "SynthflowClient", lambda: api)
-    result = invoke("update_agent", {"agent_id": "probe", field: value})
+    preview = invoke("update_agent", {"agent_id": "probe", field: value})
+    assert not preview.is_error, text(preview)
+    assert "confirmation_required" in text(preview)
+    assert not api._request.called and not api.patch.called
+    result = invoke(
+        "update_agent", {"agent_id": "probe", field: value, "confirm": True}
+    )
     assert not result.is_error, text(result)
     assert api._request.called or api.patch.called
 

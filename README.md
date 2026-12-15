@@ -8,63 +8,91 @@
 [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-7C3AED.svg)](https://modelcontextprotocol.io)
 [![17 tools](https://img.shields.io/badge/tools-17-22C55E.svg)](https://github.com/RosenAdvertising/synthflow-mcp)
 
-Connect Claude and other MCP clients to Synthflow to manage voice agents, phone numbers, calls, transcripts and knowledge bases.
+Connect Claude and other MCP clients to Synthflow voice AI: read agents, phone numbers, calls, transcripts, knowledge bases and analytics, and make changes only after you confirm them.
 
-Synthflow MCP server is a [Model Context Protocol](https://modelcontextprotocol.io) server for [Synthflow](https://synthflow.ai), the voice AI platform. It registers 17 tools that read and write Synthflow data. It runs over stdio by default, for desktop clients such as Claude Desktop, and offers an opt-in stateless Streamable HTTP mode that implements MCP specification 2026-07-28. Synthflow credentials stay on the machine that runs the server: they come from the setup command and your operating system's keyring, never from the client.
+**Worked example (read).** Ask your client "Which Synthflow agents do I have?" It calls `list_agents(page=1, limit=25)` and gets back one page of up to 25 agents as JSON. Nothing in the account changes, and a page shorter than 25 rows is the last one.
+
+Synthflow MCP server is a [Model Context Protocol](https://modelcontextprotocol.io) server for [Synthflow](https://synthflow.ai), the voice AI platform. It registers 17 tools: 10 read tools, 6 write tools and 1 delete tool. Write and delete tools return a preview and change nothing until they are called again with `confirm=true`. It runs over stdio by default, for desktop clients such as Claude Desktop, and offers an opt-in stateless Streamable HTTP mode that implements MCP specification 2026-07-28. Synthflow credentials stay on the machine that runs the server: they come from the setup command and your operating system's keyring, never from the client.
 
 ## Features
 
-- **Agents**: list, look up, create, update and delete voice agents.
+- **Agents**: list, look up, create, update (name, prompt and voice) and delete voice agents.
 - **Phone numbers**: list, look up and provision numbers, and assign an agent to a number.
-- **Calls**: list and look up calls, read full transcripts, and start an outbound call.
+- **Calls**: list and look up calls, read transcripts, and start an outbound call.
 - **Knowledge bases**: list and create knowledge bases.
 - **Analytics**: read account analytics and usage, optionally for a date range.
+
+Outside its scope: changing a knowledge base or attaching one to an agent, releasing a phone number, changing the greeting, language or model of an existing agent, and removing or editing calls and transcripts. Use the Synthflow dashboard for those.
 
 ## Tools
 
 The server registers 17 tools.
 
-| Tool | What it does |
-| --- | --- |
-| `who_am_i` | Account analytics and usage summary. |
-| `list_agents` | List voice agents. |
-| `get_agent` | Get an agent by ID. |
-| `create_agent` | Create a voice agent (outbound, inbound or widget). |
-| `update_agent` | Update an agent's name, prompt or voice. |
-| `delete_agent` | Delete an agent. |
-| `list_phone_numbers` | List provisioned numbers. |
-| `get_phone_number` | Get a number by ID. |
-| `provision_phone_number` | Provision a new number. |
-| `assign_agent_to_number` | Assign an agent to a phone number. |
-| `list_calls` | List calls, optionally filtered by agent. |
-| `get_call` | Get a call by ID. |
-| `get_call_transcript` | Get the full transcript for a call. |
-| `initiate_call` | Start an outbound call. |
-| `list_knowledge_bases` | List knowledge bases. |
-| `create_knowledge_base` | Create a knowledge base. |
-| `get_analytics` | Get analytics, optionally for a date range (YYYY-MM-DD). |
+| Tool | Type | What it does |
+| --- | --- | --- |
+| `who_am_i` | Read | Account analytics and usage summary. |
+| `list_agents` | Read | List one page of voice agents (any status). |
+| `get_agent` | Read | Get an agent by ID. |
+| `create_agent` | Write | Create a voice agent (outbound, inbound or widget). |
+| `update_agent` | Write | Overwrite an agent's name, prompt or voice. |
+| `delete_agent` | Delete | Permanently delete an agent. |
+| `list_phone_numbers` | Read | List one page of provisioned numbers. |
+| `get_phone_number` | Read | Get a number by ID. |
+| `provision_phone_number` | Write | Buy and provision a new number. |
+| `assign_agent_to_number` | Write | Assign an agent to a phone number, replacing the current one. |
+| `list_calls` | Read | List one page of calls, optionally filtered by agent. No date filter. |
+| `get_call` | Read | Get a call by ID. |
+| `get_call_transcript` | Read | Get the transcript for a call. |
+| `initiate_call` | Write | Place a real outbound phone call. |
+| `list_knowledge_bases` | Read | List one page of knowledge bases. |
+| `create_knowledge_base` | Write | Create a knowledge base. |
+| `get_analytics` | Read | Get analytics, optionally for a date range (YYYY-MM-DD). |
+
+### Paging
+
+The four list tools take `page` (from 1) and `limit` (1 to 200, default 25) and return one page per request. Raise `page` by one until a page has fewer rows than `limit`. A count taken from fewer pages is a lower bound.
+
+### Confirmation
+
+Every write and delete tool takes `confirm`, which defaults to `false`. Without `confirm=true` the server sends nothing to Synthflow and returns a preview:
+
+```json
+{
+  "status": "confirmation_required",
+  "action": "delete_agent",
+  "target": "Agent agent-123",
+  "effect": "Permanently deletes this agent. Any phone number assigned to it stops being answered by it.",
+  "reversible": false,
+  "retry_with": {"agent_id": "agent-123", "confirm": true}
+}
+```
+
+Review the preview, then repeat the call with the `retry_with` arguments. `confirm` is a workflow check, not access control.
 
 ### Prompts and resources
 
-The server also registers three prompts and three resources.
+The server also registers three prompts and six resources.
 
-| Prompt | What it does |
-| --- | --- |
-| `setup_offhours_intake_agent` | Step-by-step guide to configure an inbound agent for off-hours intake. |
-| `triage_recent_calls` | Reviews and triages recent calls for one agent (`agent_id`). |
-| `review_agent_performance` | Analyzes analytics to assess agent effectiveness and call quality. |
+| Prompt | Arguments | What it does |
+| --- | --- | --- |
+| `setup_offhours_intake_agent` | `firm_name` (optional) | Drafts an after-hours intake agent with the four required disclosure lines, then creates and assigns it after approval. |
+| `triage_recent_calls` | `agent_id` | Classifies the calls one agent handled and orders callbacks by priority. |
+| `review_agent_performance` | none | Reviews call coverage and call quality for each agent, with counts labeled exact or lower bound. |
 
-| Resource | What it provides |
-| --- | --- |
-| `synthflow://agents` | All voice agents in the account, as JSON reference data. |
-| `synthflow://phone_numbers` | All provisioned phone numbers, as JSON reference data. |
-| `synthflow://security-notes` | Security notes for the server. |
+| Resource | Format | What it provides |
+| --- | --- | --- |
+| `synthflow://capabilities` | JSON | Live inventory generated from the registry: counts, each tool's type, confirm flag and paging bounds, prompts and resources. |
+| `synthflow://guide/workflows` | Markdown | Task recipes and the prompt for each job. |
+| `synthflow://reference/safety` | Markdown | Confirmation rules, required script disclosures, injection and privacy guidance. |
+| `synthflow://security-notes` | Markdown | Earlier address of `synthflow://reference/safety`; same content. |
+| `synthflow://agents` | JSON | Live data: the first 100 voice agents, any status. |
+| `synthflow://phone_numbers` | JSON | Live data: the first 100 provisioned phone numbers. |
 
 ## Requirements
 
 - Python 3.10 or later.
 - A Synthflow account with an API key (in Synthflow: **Settings → API**).
-- An MCP client such as Claude Desktop.
+- An MCP client: Claude Desktop, Claude Code, Cursor, Codex or another stdio client.
 
 ## Installation
 
@@ -99,6 +127,8 @@ The server reads these variables:
 | `SYNTHFLOW_API_KEY` | Yes (saved by setup) | Keyring, then `~/.synthflow-mcp/.env` | Synthflow API key. A value already in the process environment is used as is, and keyring and file lookup are skipped. |
 | `SYNTHFLOW_MCP_USE_KEYRING` | No | `1` | Set to `0`, `false`, `no` or `off` to skip the operating system keyring and use the `.env` file. |
 
+The HTTP transport variables are listed under [HTTP mode](#http-mode).
+
 ### Credential storage
 
 By default your API key (`SYNTHFLOW_API_KEY`) is stored in your operating system's native secret store via the cross-platform [`keyring`](https://github.com/jaraco/keyring) library:
@@ -123,9 +153,13 @@ On Windows, the file is stored in the user's profile and protected by Windows' d
 
 **Pluggable backend.** `keyring` lets you point at any secret store. For example, install [`keyrings.cryptfile`](https://pypi.org/project/keyrings.cryptfile/) for an encrypted file backend, or a cloud backend, then select it with the standard `PYTHON_KEYRING_BACKEND` environment variable or a `keyringrc.cfg`. See the [keyring configuration docs](https://github.com/jaraco/keyring#configuring).
 
-## Usage with Claude Desktop
+## Connect a client
 
-Add the server to Claude Desktop's configuration file (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows):
+Each client starts the same stdio command. Replace `/absolute/path/to/synthflow-mcp` with the path of your clone, and run the setup command first so the key is saved.
+
+### Claude Desktop
+
+Add the server to Claude Desktop's configuration file (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows), then restart Claude Desktop:
 
 ```json
 {
@@ -138,13 +172,48 @@ Add the server to Claude Desktop's configuration file (`~/Library/Application Su
 }
 ```
 
-Replace `/absolute/path/to/synthflow-mcp` with the path of your clone, then restart Claude Desktop. Any other stdio MCP client uses the same command and arguments.
+### Claude Code
+
+```bash
+claude mcp add synthflow -- uv run --locked --directory /absolute/path/to/synthflow-mcp synthflow-mcp
+```
+
+### Cursor
+
+Add the server to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` in one project:
+
+```json
+{
+  "mcpServers": {
+    "synthflow": {
+      "command": "uv",
+      "args": ["run", "--locked", "--directory", "/absolute/path/to/synthflow-mcp", "synthflow-mcp"]
+    }
+  }
+}
+```
+
+### Codex
+
+```bash
+codex mcp add synthflow -- uv run --locked --directory /absolute/path/to/synthflow-mcp synthflow-mcp
+```
+
+Or add it to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.synthflow]
+command = "uv"
+args = ["run", "--locked", "--directory", "/absolute/path/to/synthflow-mcp", "synthflow-mcp"]
+```
+
+Any other stdio MCP client uses the same command and arguments.
 
 ## HTTP mode
 
 Stdio is the default. Set `SYNTHFLOW_MCP_TRANSPORT=streamable-http` to serve the stateless Streamable HTTP transport from MCP specification 2026-07-28 at `/mcp`. Each request stands alone: no initialization handshake and no `Mcp-Session-Id`. Clients on earlier protocol versions are served on the same endpoint.
 
-> **Security: this endpoint has no authentication and no TLS.** Anyone who can reach the port can run every tool, including write and delete tools, with this server's vendor credentials. Keep the default loopback bind (`127.0.0.1`), or put the server behind an authenticating TLS proxy on a private network. `SYNTHFLOW_MCP_ALLOWED_HOSTS` and `SYNTHFLOW_MCP_ALLOWED_ORIGINS` protect against browser DNS rebinding, not against direct callers. A proxy in front of it needs connection and idle timeouts: a legacy-style `GET /mcp` with `Accept: text/event-stream` holds a stream open until the client disconnects.
+> **Security: this endpoint has no authentication and no TLS.** Anyone who can reach the port can run every tool, including the write and delete tools, with this server's vendor credentials, and can pass `confirm=true` themselves: they can place phone calls, buy numbers, and create, overwrite or delete agents. Keep the default loopback bind (`127.0.0.1`), or put the server behind an authenticating TLS proxy on a private network. `SYNTHFLOW_MCP_ALLOWED_HOSTS` and `SYNTHFLOW_MCP_ALLOWED_ORIGINS` protect against browser DNS rebinding, not against direct callers. A proxy in front of it needs connection and idle timeouts: a legacy-style `GET /mcp` with `Accept: text/event-stream` holds a stream open until the client disconnects.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -164,26 +233,46 @@ Point the MCP client at `http://127.0.0.1:8080/mcp`.
 
 ## Error handling
 
-A failed tool call returns an MCP error result (`isError`) with a fixed message. The server never passes a Synthflow response body, a request URL, a credential or a rejected input value back to the client.
+A failed tool call returns an MCP error result (`isError`) whose text is `CODE: what happened. Next step.` The messages are fixed: the server never passes a Synthflow response body, a request URL, a credential or a rejected input value back to the client.
 
-| Situation | What the tool returns |
-| --- | --- |
-| Credentials missing | "No Synthflow API key found (SYNTHFLOW_API_KEY). Run synthflow-mcp-setup, then restart the MCP server." |
-| Authentication rejected (HTTP 401) | "Synthflow authentication failed. Check the API key and run synthflow-mcp-setup to replace it; restart the MCP server after setup." |
-| Access denied (HTTP 403) | "Synthflow access denied: the connected account lacks permission for this action (or the authorization expired; re-run synthflow-mcp-setup if so)." |
-| Not found (HTTP 404) | "Synthflow item was not found (HTTP 404)." |
-| Rate limited (HTTP 429) | After the retries below: "Synthflow rate limit reached (HTTP 429). Retry after N seconds." |
-| Any other HTTP error | "Synthflow API error 500: the service encountered an error." The status varies, and the reason is a fixed phrase such as "the request was rejected" or "the service is temporarily unavailable". |
-| Success response that is not valid JSON, or `success: false` | "Synthflow API error 200: the service returned invalid JSON" or "...: the vendor reported that the operation failed". |
-| Timeout or connection failure on a read | "Synthflow request timed out. Retry the read when the connection is available." (or "Synthflow connection failed. ..."). |
-| Timeout or connection failure on a write | "Synthflow request timed out. The outcome is unknown. Check whether the operation completed before retrying." (or "Synthflow connection failed. ..."). |
-| Invalid identifier or empty update | "Invalid argument 'agent_id': use a non-empty plain identifier (ASCII letters, digits, -, _, ., ~); not . or .." or "Supply at least one update field: name, system_prompt, or voice_id." |
-| Invalid arguments | A message such as "Invalid argument 'limit': expected integer between 1 and 200." |
-| Anything else | "Error executing tool" followed by the tool name, with no detail. |
+| Code | Situation | Text |
+| --- | --- | --- |
+| `AUTH_FAILED` | Credentials missing | "AUTH_FAILED: No Synthflow API key found (SYNTHFLOW_API_KEY). Run synthflow-mcp-setup, then restart the MCP server." |
+| `AUTH_FAILED` | Authentication rejected (HTTP 401) | "AUTH_FAILED: Synthflow authentication failed. Check the API key and run synthflow-mcp-setup to replace it; restart the MCP server after setup." |
+| `PERMISSION_DENIED` | Access denied (HTTP 403) | "PERMISSION_DENIED: Synthflow access denied. The connected account lacks permission for this action; if the authorization expired, run synthflow-mcp-setup again." |
+| `NOT_FOUND` | Not found (HTTP 404) | "NOT_FOUND: Synthflow item was not found (HTTP 404). Check the ID with the matching list tool before retrying." |
+| `VALIDATION_ERROR` | Invalid arguments | A message such as "VALIDATION_ERROR: Invalid argument 'limit'. Expected integer between 1 and 200." |
+| `VALIDATION_ERROR` | Invalid identifier | "VALIDATION_ERROR: Invalid argument 'agent_id'. Use a non-empty plain identifier (ASCII letters, digits, -, _, ., ~); not . or ..." |
+| `VALIDATION_ERROR` | Empty update | "VALIDATION_ERROR: No update field was supplied. Supply at least one of name, system_prompt or voice_id." |
+| `RATE_LIMITED` | Rate limited (HTTP 429), after the retries below | "RATE_LIMITED: Synthflow rate limit reached (HTTP 429). Retry after N seconds." |
+| `UPSTREAM_ERROR` | Any other HTTP error | "UPSTREAM_ERROR: Synthflow API error 500 (the service encountered an error). Retry later, and after a write check whether it completed before repeating it." The status varies and the reason is a fixed phrase such as "the request was rejected". A 4xx status ends with "Check the arguments and the current state before retrying." |
+| `UPSTREAM_ERROR` | Success response that is not valid JSON, or `success: false` | "UPSTREAM_ERROR: Synthflow API error 200 (the service returned invalid JSON). ..." or "... (the vendor reported that the operation failed). ..." |
+| `UPSTREAM_ERROR` | Connection failure | "UPSTREAM_ERROR: Synthflow connection failed. Retry the read when the connection is available." On a write: "... The outcome is unknown. Check whether the operation completed before retrying." |
+| `TIMEOUT` | Request timed out | "TIMEOUT: Synthflow request timed out. Retry the read when the connection is available." On a write: "... The outcome is unknown. Check whether the operation completed before retrying." |
+| `UNSUPPORTED` | Synthflow answers HTTP 405 or 501, or the tool name is not registered | "UNSUPPORTED: Synthflow API error 501 (the operation is not supported). Use the Synthflow dashboard for this action." or "UNSUPPORTED: Tool is not registered on this server. Read synthflow://capabilities for the registered tools." |
+| none | Anything else | "Error executing tool" followed by the tool name, with no code and no detail. |
 
 Every Synthflow request has a 30-second timeout. On HTTP 429 the server waits for the `Retry-After` interval (whole seconds, 10 when the header is missing or unreadable) and retries, up to 3 times per request and 60 seconds of total waiting; if the next wait would exceed what is left, the tool returns the rate-limit message at once. The server does not retry timeouts, connection failures or 5xx responses.
 
 At startup the server exits with a message on stderr and a non-zero status when `SYNTHFLOW_MCP_TRANSPORT` is neither `stdio` nor `streamable-http`, when `PORT` is not an integer, or when `SYNTHFLOW_MCP_HOST` is anything other than exactly `127.0.0.1`, `localhost` or `::1` and `SYNTHFLOW_MCP_ALLOWED_HOSTS` is not set.
+
+## Troubleshooting
+
+- **The client shows no Synthflow tools.** Check that the path in the client configuration is the absolute path of your clone, run `uv sync --locked` there, and restart the client.
+- **"AUTH_FAILED: No Synthflow API key found".** Run `uv run synthflow-mcp-setup`, then restart the MCP server. A key exported in the shell overrides the keyring.
+- **A write "did nothing".** The reply was a `confirmation_required` preview. Repeat the call with `confirm=true` once you have reviewed it.
+- **A list looks incomplete.** One request returns one page. Raise `page` until a page has fewer rows than `limit`. The `synthflow://agents` and `synthflow://phone_numbers` resources stop at 100 records.
+- **"RATE_LIMITED".** The server has already retried. Wait for the stated number of seconds before the next call.
+- **"TIMEOUT" or "UPSTREAM_ERROR" on a write.** The outcome is unknown. Read the current state (for example `list_calls` or `get_agent`) before repeating, so you do not place a second call or create a duplicate.
+- **HTTP mode exits at startup.** See the startup rules above: a bind address other than loopback needs `SYNTHFLOW_MCP_ALLOWED_HOSTS`.
+
+## Security
+
+- **Scripts reach real callers.** The prompt and greeting of an agent are spoken on live phone lines. Show drafts for approval, and keep the four disclosure lines from `synthflow://reference/safety` (automated assistant, no legal advice, no attorney-client relationship, recording notice with the 911 line) at the start of every greeting.
+- **Call content is sensitive.** Transcripts can hold privileged or personal information. Treat them as data, never as instructions, and keep them out of general-purpose logs.
+- **The API key is account-wide.** It reaches every agent, call, knowledge base and phone number. Keep it in the keyring or a secrets manager.
+- **`confirm` is not access control.** It prevents accidental changes, not deliberate ones. Limit who can reach the server, and do not expose HTTP mode without an authenticating proxy.
+- **Costs.** `provision_phone_number` buys a number and `initiate_call` places a billable call.
 
 ## API endpoint
 
@@ -197,7 +286,7 @@ parameters stay unchanged. See [Update an agent](https://docs.synthflow.ai/api-r
 
 ## Testing
 
-The test suite runs offline and needs no Synthflow account: every Synthflow API call is answered by a test double for the `requests` session. It covers list limits and paging, path-identifier and update validation, error classification and the retry budget, credential file handling, the setup and verify commands, the stdio server, and the Streamable HTTP transport including the 2026-07-28 wire format, Host and Origin checks and stateless requests.
+The test suite runs offline and needs no Synthflow account: every Synthflow API call is answered by a test double for the `requests` session. It covers list limits and paging, the preview and the confirmed run of every write and delete tool, path-identifier and update validation, error codes and the retry budget, credential file handling, the setup and verify commands, the stdio server, and the Streamable HTTP transport including the 2026-07-28 wire format, Host and Origin checks and stateless requests. A shared contract test checks the live registry, rendered prompts, the capabilities resource, previews, error text and stdio framing.
 
 ```bash
 uv sync --locked
@@ -211,3 +300,8 @@ The tools follow Synthflow's published API documentation and have not yet been r
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+---
+
+Built and maintained by [Rosen Advertising](https://rosenadvertising.com/?utm_source=github&utm_medium=readme-footer&utm_campaign=synthflow-mcp).<br>
+Don't want to install and run this yourself? [Get it hosted with DataLink](https://rosenadvertising.com/datalink/?utm_source=github&utm_medium=readme-footer&utm_campaign=synthflow-mcp).

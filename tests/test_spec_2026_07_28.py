@@ -204,6 +204,9 @@ def test_cacheable_results_are_complete_private_and_deterministic() -> None:
     assert [item["uri"] for item in resources["resources"]] == [
         "synthflow://agents",
         "synthflow://phone_numbers",
+        "synthflow://capabilities",
+        "synthflow://guide/workflows",
+        "synthflow://reference/safety",
         "synthflow://security-notes",
     ]
     assert templates["resourceTemplates"] == []
@@ -297,7 +300,7 @@ def test_resource_and_prompt_results_have_modern_shape_and_not_found_code() -> N
     assert resource_result["resultType"] == "complete"
     assert resource_result["ttlMs"] == 0
     assert resource_result["cacheScope"] == "private"
-    assert "Security Notes" in resource_result["contents"][0]["text"]
+    assert "security notes" in resource_result["contents"][0]["text"]
 
     prompt = asyncio.run(
         _post_modern("prompts/get", {"name": "review_agent_performance"})
@@ -446,7 +449,7 @@ def test_tool_errors_are_actionable_through_in_memory_sdk(monkeypatch, caplog) -
     missing = asyncio.run(call("who_am_i"))
     assert missing.is_error is True
     assert _tool_text(missing) == (
-        "No Synthflow API key found (SYNTHFLOW_API_KEY). Run "
+        "AUTH_FAILED: No Synthflow API key found (SYNTHFLOW_API_KEY). Run "
         "synthflow-mcp-setup, then restart the MCP server."
     )
 
@@ -461,7 +464,7 @@ def test_tool_errors_are_actionable_through_in_memory_sdk(monkeypatch, caplog) -
     auth = asyncio.run(call("who_am_i"))
     assert auth.is_error is True
     assert _tool_text(auth) == (
-        "Synthflow authentication failed. Check the API key and run "
+        "AUTH_FAILED: Synthflow authentication failed. Check the API key and run "
         "synthflow-mcp-setup to replace it; restart the MCP server after setup."
     )
 
@@ -471,25 +474,47 @@ def test_tool_errors_are_actionable_through_in_memory_sdk(monkeypatch, caplog) -
     denied = asyncio.run(call("who_am_i"))
     assert denied.is_error is True
     assert _tool_text(denied) == (
-        "Synthflow access denied: the connected account lacks permission for "
-        "this action (or the authorization expired; re-run "
-        "synthflow-mcp-setup if so)."
+        "PERMISSION_DENIED: Synthflow access denied. The connected account lacks "
+        "permission for this action; if the authorization expired, run "
+        "synthflow-mcp-setup again."
     )
 
     cases = [
         (
             429,
             {"Retry-After": "999999999999999999999"},
-            "Synthflow rate limit reached (HTTP 429). Retry after 999999999999999999999 seconds.",
+            "RATE_LIMITED: Synthflow rate limit reached (HTTP 429). Retry after 999999999999999999999 seconds.",
         ),
         (
             429,
             {"Retry-After": "https://secret.example/token?name=Private Person"},
-            "Synthflow rate limit reached (HTTP 429). Retry after 10 seconds.",
+            "RATE_LIMITED: Synthflow rate limit reached (HTTP 429). Retry after 10 seconds.",
         ),
-        (404, {}, "Synthflow item was not found (HTTP 404)."),
-        (500, {}, "Synthflow API error 500: the service encountered an error"),
-        (418, {}, "Synthflow API error 418: the service rejected the request"),
+        (
+            404,
+            {},
+            "NOT_FOUND: Synthflow item was not found (HTTP 404). Check the ID with "
+            "the matching list tool before retrying.",
+        ),
+        (
+            500,
+            {},
+            "UPSTREAM_ERROR: Synthflow API error 500 (the service encountered an "
+            "error). Retry later, and after a write check whether it completed "
+            "before repeating it.",
+        ),
+        (
+            418,
+            {},
+            "UPSTREAM_ERROR: Synthflow API error 418 (the service rejected the "
+            "request). Check the arguments and the current state before retrying.",
+        ),
+        (
+            501,
+            {},
+            "UNSUPPORTED: Synthflow API error 501 (the operation is not supported). "
+            "Use the Synthflow dashboard for this action.",
+        ),
     ]
     monkeypatch.setattr(client_module.time, "sleep", lambda _seconds: None)
     for status, headers, expected in cases:
@@ -563,7 +588,7 @@ def test_validation_error_through_sdk_uses_field_and_expected_shape(
     assert result.is_error is True
     assert (
         _tool_text(result)
-        == "Invalid argument 'limit': expected integer between 1 and 200."
+        == "VALIDATION_ERROR: Invalid argument 'limit'. Expected integer between 1 and 200."
     )
     assert "999" not in _tool_text(result)
     assert "private-value" not in _tool_text(result)
@@ -582,16 +607,20 @@ async def _tool_result(name: str, arguments: dict[str, Any]):
 @pytest.mark.parametrize(
     ("tool", "arguments", "expected"),
     [
-        ("get_agent", {}, "Invalid argument 'agent_id': expected required string."),
+        (
+            "get_agent",
+            {},
+            "VALIDATION_ERROR: Invalid argument 'agent_id'. Expected required string.",
+        ),
         (
             "get_call",
             {"call_id": {"private@example.invalid": "secret"}},
-            "Invalid argument 'call_id': expected string.",
+            "VALIDATION_ERROR: Invalid argument 'call_id'. Expected string.",
         ),
         (
             "list_agents",
             {"page": "private@example.invalid"},
-            "Invalid argument 'page': expected integer of at least 1.",
+            "VALIDATION_ERROR: Invalid argument 'page'. Expected integer of at least 1.",
         ),
     ],
 )
@@ -611,7 +640,10 @@ def test_recognized_vendor_code_excludes_private_response_data(monkeypatch, capl
     monkeypatch.setattr(server, "SynthflowClient", lambda: instance)
     result = asyncio.run(_tool_result("who_am_i", {}))
     assert result.is_error
-    assert _tool_text(result) == "Synthflow API error 400: invalid request"
+    assert _tool_text(result) == (
+        "UPSTREAM_ERROR: Synthflow API error 400 (invalid request). Check the "
+        "arguments and the current state before retrying."
+    )
     assert "private@example.invalid" not in caplog.text
     assert "token=FAKE" not in caplog.text
 
@@ -648,25 +680,25 @@ def test_unexpected_pydantic_error_remains_masked(monkeypatch, caplog):
             "who_am_i",
             {},
             "timeout",
-            "Synthflow request timed out. Retry the read when the connection is available.",
+            "TIMEOUT: Synthflow request timed out. Retry the read when the connection is available.",
         ),
         (
             "who_am_i",
             {},
             "connection",
-            "Synthflow connection failed. Retry the read when the connection is available.",
+            "UPSTREAM_ERROR: Synthflow connection failed. Retry the read when the connection is available.",
         ),
         (
             "initiate_call",
-            {"agent_id": "a", "to_number": "+15555550123"},
+            {"agent_id": "a", "to_number": "+15555550123", "confirm": True},
             "timeout",
-            "Synthflow request timed out. The outcome is unknown. Check whether the operation completed before retrying.",
+            "TIMEOUT: Synthflow request timed out. The outcome is unknown. Check whether the operation completed before retrying.",
         ),
         (
             "initiate_call",
-            {"agent_id": "a", "to_number": "+15555550123"},
+            {"agent_id": "a", "to_number": "+15555550123", "confirm": True},
             "connection",
-            "Synthflow connection failed. The outcome is unknown. Check whether the operation completed before retrying.",
+            "UPSTREAM_ERROR: Synthflow connection failed. The outcome is unknown. Check whether the operation completed before retrying.",
         ),
     ],
 )
@@ -714,7 +746,7 @@ def test_request_timeout_and_retry_after_total_budget(monkeypatch):
     result = asyncio.run(_tool_result("who_am_i", {}))
     assert result.is_error is True
     assert _tool_text(result) == (
-        "Synthflow rate limit reached (HTTP 429). Retry after 30 seconds."
+        "RATE_LIMITED: Synthflow rate limit reached (HTTP 429). Retry after 30 seconds."
     )
     assert waits == [40]
     assert len(calls) == 2
@@ -824,7 +856,7 @@ def test_large_retry_hint_is_not_shortened_or_slept(monkeypatch):
     assert result.is_error is True
     assert (
         _tool_text(result)
-        == "Synthflow rate limit reached (HTTP 429). Retry after 120 seconds."
+        == "RATE_LIMITED: Synthflow rate limit reached (HTTP 429). Retry after 120 seconds."
     )
     assert waits == []
 
@@ -838,12 +870,16 @@ def test_unsuccessful_200_cannot_be_a_successful_tool_result(monkeypatch):
     monkeypatch.setattr(client.session, "request", lambda *a, **kw: response)
     monkeypatch.setattr(server, "SynthflowClient", lambda: client)
     result = asyncio.run(
-        _tool_result("initiate_call", {"agent_id": "fake", "to_number": "+15555550123"})
+        _tool_result(
+            "initiate_call",
+            {"agent_id": "fake", "to_number": "+15555550123", "confirm": True},
+        )
     )
     assert result.is_error is True
-    assert (
-        _tool_text(result)
-        == "Synthflow API error 200: the vendor reported that the operation failed"
+    assert _tool_text(result) == (
+        "UPSTREAM_ERROR: Synthflow API error 200 (the vendor reported that the "
+        "operation failed). Check the arguments and the current state before "
+        "retrying."
     )
 
 

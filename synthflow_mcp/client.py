@@ -19,12 +19,18 @@ MAX_RETRY_WAIT = 60
 logger = logging.getLogger(__name__)
 
 
+# Every anticipated failure carries one public error code. The server prefixes
+# the code to the fixed message, so a client sees "CODE: what happened. Next step."
 class UpdateValidationError(ToolError, ValueError):
     """A fixed, safe explanation for an empty update."""
+
+    code = "VALIDATION_ERROR"
 
 
 class PathIdentifierError(ToolError, ValueError):
     """A safe, actionable rejection of an invalid path identifier."""
+
+    code = "VALIDATION_ERROR"
 
 
 def _path_id(value, parameter: str) -> str:
@@ -38,23 +44,33 @@ def _path_id(value, parameter: str) -> str:
         or str(value) in {".", ".."}
         or re.fullmatch(r"[A-Za-z0-9._~-]+", str(value)) is None
     ):
-        message = f"Invalid argument '{parameter}': use {expected}."
+        message = f"Invalid argument '{parameter}'. Use {expected}."
         raise PathIdentifierError(message)
     return quote(str(value), safe="")
 
 
+def check_path_id(value, parameter: str) -> None:
+    """Reject an invalid path identifier without building a request."""
+    _path_id(value, parameter)
+
+
 class MissingCredentialsError(RuntimeError):
-    pass
+    code = "AUTH_FAILED"
 
 
 class AuthenticationError(RuntimeError):
-    pass
+    code = "AUTH_FAILED"
+
+
+class PermissionDeniedError(AuthenticationError):
+    code = "PERMISSION_DENIED"
 
 
 class TransportError(RuntimeError):
     def __init__(self, method: str, kind: str):
         self.method = method.upper()
         self.kind = kind
+        self.code = "TIMEOUT" if kind == "request timed out" else "UPSTREAM_ERROR"
         if self.method in {"GET", "HEAD", "OPTIONS"}:
             action = "Retry the read when the connection is available."
         else:
@@ -65,14 +81,32 @@ class TransportError(RuntimeError):
         super().__init__(f"Synthflow {kind}. {action}")
 
 
+_UNSUPPORTED_STATUSES = frozenset({405, 501})
+_CHECK_BEFORE_RETRY = "Check the arguments and the current state before retrying."
+_RETRY_LATER = (
+    "Retry later, and after a write check whether it completed before repeating it."
+)
+_USE_DASHBOARD = "Use the Synthflow dashboard for this action."
+
+
 class VendorHTTPError(RuntimeError):
-    def __init__(self, status: int, reason: str):
+    def __init__(self, status: int, reason: str, action: str = ""):
         self.status = status
         self.reason = reason
-        super().__init__(f"Synthflow API error {status}: {reason}")
+        if status in _UNSUPPORTED_STATUSES:
+            self.code = "UNSUPPORTED"
+            action = action or _USE_DASHBOARD
+        else:
+            self.code = "UPSTREAM_ERROR"
+            action = action or (
+                _CHECK_BEFORE_RETRY if 400 <= status < 500 else _RETRY_LATER
+            )
+        super().__init__(f"Synthflow API error {status} ({reason}). {action}")
 
 
 class RateLimitError(RuntimeError):
+    code = "RATE_LIMITED"
+
     def __init__(self, retry_after: int):
         self.retry_after = retry_after
         super().__init__(
@@ -81,7 +115,7 @@ class RateLimitError(RuntimeError):
 
 
 class NotFoundError(RuntimeError):
-    pass
+    code = "NOT_FOUND"
 
 
 _SAFE_HTTP_REASONS = {
@@ -89,10 +123,12 @@ _SAFE_HTTP_REASONS = {
     401: "authentication was rejected",
     403: "access was denied",
     404: "the requested item was not found",
+    405: "the operation is not supported",
     409: "the request conflicts with current state",
     422: "the request was invalid",
     429: "the service is rate limiting requests",
     500: "the service encountered an error",
+    501: "the operation is not supported",
     502: "the service is temporarily unavailable",
     503: "the service is temporarily unavailable",
     504: "the service timed out",
@@ -153,7 +189,9 @@ def _json_response(resp):
 
     if isinstance(payload, dict) and payload.get("success") is False:
         raise VendorHTTPError(
-            resp.status_code, "the vendor reported that the operation failed"
+            resp.status_code,
+            "the vendor reported that the operation failed",
+            _CHECK_BEFORE_RETRY,
         )
     return payload
 
@@ -237,10 +275,10 @@ class SynthflowClient:
                 "synthflow-mcp-setup to replace it; restart the MCP server after setup."
             )
         if resp.status_code == 403:
-            raise AuthenticationError(
-                "Synthflow access denied: the connected account lacks permission for "
-                "this action (or the authorization expired; re-run "
-                "synthflow-mcp-setup if so)."
+            raise PermissionDeniedError(
+                "Synthflow access denied. The connected account lacks permission "
+                "for this action; if the authorization expired, run "
+                "synthflow-mcp-setup again."
             )
         if resp.status_code == 429 and _rate_retries < 3:
             retry_hint = _retry_after_seconds(resp, default=10)
@@ -280,7 +318,10 @@ class SynthflowClient:
                 },
             )
             if resp.status_code == 404:
-                raise NotFoundError("Synthflow item was not found (HTTP 404).")
+                raise NotFoundError(
+                    "Synthflow item was not found (HTTP 404). Check the ID with "
+                    "the matching list tool before retrying."
+                )
             reason = _vendor_reason(resp)
             raise VendorHTTPError(resp.status_code, reason)
         return _json_response(resp)
@@ -414,5 +455,6 @@ class SynthflowClient:
 def validate_agent_update(name, system_prompt, voice_id):
     if not any(value.strip() for value in (name, system_prompt, voice_id)):
         raise UpdateValidationError(
-            "Supply at least one update field: name, system_prompt, or voice_id."
+            "No update field was supplied. Supply at least one of name, "
+            "system_prompt or voice_id."
         )
