@@ -68,6 +68,23 @@ def require_text(value, parameter: str) -> None:
         )
 
 
+# Used only for outbound and widget agents when no greeting is supplied. An
+# inbound agent answers real callers, so it never receives this placeholder.
+DEFAULT_GREETING = "Hello, how can I help you?"
+
+
+def require_inbound_greeting(agent_type, greeting_message) -> None:
+    """Refuse an inbound agent that has no greeting of its own."""
+    inbound = isinstance(agent_type, str) and agent_type.strip().lower() == "inbound"
+    supplied = isinstance(greeting_message, str) and greeting_message.strip()
+    if inbound and not supplied:
+        raise RequiredInputError(
+            "Invalid argument 'greeting_message'. An inbound agent answers real "
+            "callers: supply a greeting the user has read that opens with the four "
+            "disclosure lines in synthflow://reference/safety."
+        )
+
+
 class MissingCredentialsError(RuntimeError):
     code = "AUTH_FAILED"
 
@@ -185,6 +202,43 @@ def _retry_after_seconds(resp, default=10):
         return default
 
 
+# Top-level keys that signal a failure body even when the status is HTTP 200.
+_ERROR_MARKERS = ("error", "errors")
+# Fields that only a real Synthflow record, page or wrapped response carries. A
+# body holding any of them is returned as data, even if it also has an error field.
+_SUCCESS_FIELDS = frozenset(
+    {
+        "response",
+        "data",
+        "results",
+        "model_id",
+        "call_id",
+        "assistants",
+        "numbers",
+        "calls",
+        "knowledge_bases",
+        "pagination",
+    }
+)
+
+
+def _is_failure_envelope(payload) -> bool:
+    """True when a 2xx JSON body is plainly a failure report, not a result.
+
+    That is ``success: false``, or a truthy ``error``/``errors`` value with no
+    ``success: true`` and none of the fields a real record or page carries.
+    """
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("success") is False:
+        return True
+    if payload.get("success") is True:
+        return False
+    if not any(payload.get(key) for key in _ERROR_MARKERS):
+        return False
+    return not _SUCCESS_FIELDS.intersection(payload)
+
+
 def _json_response(resp):
     try:
         payload = resp.json()
@@ -201,7 +255,16 @@ def _json_response(resp):
             resp.status_code, "the service returned invalid JSON"
         ) from None
 
-    if isinstance(payload, dict) and payload.get("success") is False:
+    if _is_failure_envelope(payload):
+        # Log the fixed reason only: the body is the vendor's text, never ours.
+        logger.error(
+            "Synthflow response rejected",
+            extra={
+                "event": "synthflow_response_rejected",
+                "reason": "unsuccessful_response",
+                "status_code": resp.status_code,
+            },
+        )
         raise VendorHTTPError(
             resp.status_code,
             "the vendor reported that the operation failed",
@@ -374,9 +437,12 @@ class SynthflowClient:
         agent_type="outbound",
         voice_id="",
         language="en-US",
-        greeting_message="Hello, how can I help you?",
+        greeting_message="",
         llm="gpt-4.1",
     ):
+        require_inbound_greeting(agent_type, greeting_message)
+        if not (isinstance(greeting_message, str) and greeting_message.strip()):
+            greeting_message = DEFAULT_GREETING
         agent_cfg = {
             "prompt": system_prompt,
             "greeting_message": greeting_message,

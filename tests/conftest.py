@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,9 +15,25 @@ from synthflow_mcp import client as client_module
 from synthflow_mcp import server
 
 SYNTHETIC_KEY = "synthetic-contract-key"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# Synthetic inputs only. One sample per read tool: the shared contract calls
+# each against the mock vendor and requires an empty mutation log afterwards.
+READ_SAMPLES: dict[str, dict[str, Any]] = {
+    "who_am_i": {},
+    "list_agents": {"page": 1, "limit": 25},
+    "get_agent": {"agent_id": "synthetic-agent"},
+    "list_phone_numbers": {"page": 1, "limit": 25},
+    "get_phone_number": {"number_id": "synthetic-number"},
+    "list_calls": {"page": 1, "limit": 25, "agent_id": "synthetic-agent"},
+    "get_call": {"call_id": "synthetic-call"},
+    "get_call_transcript": {"call_id": "synthetic-call"},
+    "list_knowledge_bases": {"page": 1, "limit": 25},
+    "get_analytics": {"start_date": "2026-01-01", "end_date": "2026-01-31"},
+}
 
 # Synthetic inputs only. Each entry holds the required arguments of one write
-# or delete tool, without `confirm`.
+# or delete tool. The shared contract never calls these; domain tests do.
 TOOL_SAMPLES: dict[str, dict[str, Any]] = {
     "create_agent": {
         "name": "Synthetic intake agent",
@@ -46,11 +64,16 @@ class MockVendor:
     """Stands in for the Synthflow API at the `requests` session boundary.
 
     `requests` is append-only: one entry per HTTP request the client attempted,
-    reads included. A preview that sends nothing therefore leaves it unchanged.
+    reads included. A call refused before a client is built leaves it unchanged.
+    `mutations` is append-only too, but records only requests that are not GET
+    or HEAD, so a read never appears in it.
     """
+
+    READ_METHODS = frozenset({"GET", "HEAD"})
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, str, Any, Any]] = []
+        self.mutations: list[tuple[str, str]] = []
         self.succeed()
 
     def succeed(self) -> None:
@@ -70,9 +93,10 @@ class MockVendor:
 
     def request(self, method, url, **kwargs):
         path = str(url).removeprefix(client_module.BASE_URL)
-        self.requests.append(
-            (str(method).upper(), path, kwargs.get("params"), kwargs.get("json"))
-        )
+        verb = str(method).upper()
+        self.requests.append((verb, path, kwargs.get("params"), kwargs.get("json")))
+        if verb not in self.READ_METHODS:
+            self.mutations.append((verb, path))
         if self.raises is not None:
             raise self.raises
         response = requests.Response()
@@ -95,6 +119,15 @@ def mock_vendor(monkeypatch: pytest.MonkeyPatch) -> MockVendor:
     return vendor
 
 
+def project_version() -> str:
+    """[project].version from pyproject.toml, without importing the package."""
+    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    project = text.split("[project]", 1)[1].split("\n[", 1)[0]
+    match = re.search(r'^version\s*=\s*"([^"]+)"', project, re.M)
+    assert match, "pyproject.toml has no [project].version"
+    return match[1]
+
+
 def result_text(result: Any) -> str:
     return "\n".join(
         part.text for part in result.content if getattr(part, "text", None)
@@ -110,14 +143,20 @@ class GoldApp:
         "SYNTHFLOW_MCP_USE_KEYRING": "0",
         "SYNTHFLOW_MCP_TRANSPORT": "stdio",
     }
-    tool_samples = TOOL_SAMPLES
+    # Reads are called by the shared contract; the write samples are listed for
+    # completeness and skipped there, since it sends no write or delete.
+    tool_samples = {**READ_SAMPLES, **TOOL_SAMPLES}
     prompt_samples = PROMPT_SAMPLES
 
     def __init__(self, session: Client, vendor: MockVendor) -> None:
         self.server = server.mcp
         self.client = session
         self.vendor = vendor
-        self.mutations = vendor.requests
+        # Mutation-only log. The full request log stays on vendor.requests.
+        self.mutations = vendor.mutations
+        # Read from pyproject.toml, independently of the package, so the
+        # contract compares the served version with the release version.
+        self.version = project_version()
         # Groups and paging bounds come from the server constants, never from
         # the served capabilities document they are compared with.
         self.metadata = {

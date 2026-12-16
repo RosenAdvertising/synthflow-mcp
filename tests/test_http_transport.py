@@ -347,7 +347,9 @@ def test_get_and_delete_are_rejected_and_discover_names_version(
     result = _jsonrpc(discover)["result"]
     assert PROTOCOL_VERSION in result["supportedVersions"]
     version = result["_meta"][SERVER_INFO_META_KEY]["version"]
-    assert isinstance(version, str) and version.strip()
+    from synthflow_mcp import __version__
+
+    assert version == __version__
 
 
 def test_stateless_lifespan_runs_once_per_app_not_per_request(

@@ -690,13 +690,13 @@ def test_unexpected_pydantic_error_remains_masked(monkeypatch, caplog):
         ),
         (
             "initiate_call",
-            {"agent_id": "a", "to_number": "+15555550123", "confirm": True},
+            {"agent_id": "a", "to_number": "+15555550123"},
             "timeout",
             "TIMEOUT: Synthflow request timed out. The outcome is unknown. Check whether the operation completed before retrying.",
         ),
         (
             "initiate_call",
-            {"agent_id": "a", "to_number": "+15555550123", "confirm": True},
+            {"agent_id": "a", "to_number": "+15555550123"},
             "connection",
             "UPSTREAM_ERROR: Synthflow connection failed. The outcome is unknown. Check whether the operation completed before retrying.",
         ),
@@ -872,7 +872,7 @@ def test_unsuccessful_200_cannot_be_a_successful_tool_result(monkeypatch):
     result = asyncio.run(
         _tool_result(
             "initiate_call",
-            {"agent_id": "fake", "to_number": "+15555550123", "confirm": True},
+            {"agent_id": "fake", "to_number": "+15555550123"},
         )
     )
     assert result.is_error is True

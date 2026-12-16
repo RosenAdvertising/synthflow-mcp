@@ -79,12 +79,8 @@ def test_prompt_sections_and_citations_match_the_registry(name: str) -> None:
         properties = tools[tool]["properties"]
         assert set(keywords) <= properties.keys(), (tool, keywords)
         assert set(tools[tool].get("required", [])) <= set(keywords), (tool, keywords)
-        if "confirm" in properties:
-            # A cited change is always the confirmed call, made after approval.
-            assert "confirm" in keywords, tool
-    for line in text.splitlines():
-        if "confirm=true" in line:
-            assert re.search(r"\bapprov(?:e[ds]?|al)\b", line), line
+        assert "confirm" not in keywords, tool
+    assert "confirm" not in text.lower()
 
 
 def test_create_agent_citation_starts_with_its_required_name() -> None:
@@ -178,7 +174,8 @@ def test_instructions_state_exact_scope_within_the_size_limits() -> None:
     writes = len(tools) - len(reads) - len(deletes)
     assert f"{len(reads)} read tools, {writes} write tools and {len(deletes)} delete tool" in lead
     assert deletes == ["delete_agent"] and "delete_agent" in lead
-    assert "confirm=true" in lead and "approval" in lead
+    assert "initiate_call places a real phone call at once" in lead
+    assert "confirm" not in text.lower()
     assert f"default {server.DEFAULT_LIMIT}, max {server.MAX_LIMIT}" in lead
     assert "page until a short page" in lead and "partial" in lead
     for limit in (
@@ -200,7 +197,6 @@ def test_instructions_state_exact_scope_within_the_size_limits() -> None:
         "name",
         "system_prompt",
         "voice_id",
-        "confirm",
     }
 
 
@@ -274,3 +270,66 @@ def test_capabilities_follow_the_live_registry_and_constants(mock_vendor) -> Non
     assert json.loads(resource("synthflow://capabilities")) == before
     # Reading the inventory never touches the vendor.
     assert mock_vendor.requests == []
+
+
+SPLITTING_FIRM_NAMES = [
+    pytest.param("Sample\nLaw Group", id="newline"),
+    pytest.param("Sample\r\n\tLaw   Group", id="crlf-tab-spaces"),
+    pytest.param("  Sample Law Group \n", id="line-separator"),
+    pytest.param("Sample\x0bLaw\x1cGroup", id="vertical-tab-file-separator"),
+]
+
+
+@pytest.mark.parametrize("firm_name", SPLITTING_FIRM_NAMES)
+def test_firm_name_line_breaks_cannot_split_the_four_line_greeting(firm_name) -> None:
+    text = rendered("setup_offhours_intake_agent", {"firm_name": firm_name})
+    expected = [
+        f'   {number}. "{line.replace("[Firm Name]", "Sample Law Group")}"'
+        for number, line in enumerate(server.RECEPTIONIST_DISCLOSURE, 1)
+    ]
+    lines = text.splitlines()
+    start = lines.index(expected[0])
+    # Exactly four physical lines, back to back, each one disclosure sentence.
+    assert lines[start : start + 4] == expected
+    assert not lines[start + 4].startswith("   5.")
+    assert "answers after-hours calls for Sample Law Group and" in text
+    assert server._disclosure_lines(firm_name).splitlines() == expected
+
+
+def test_setup_prompt_keeps_the_disclosure_wording_fixed() -> None:
+    limits = rendered("setup_offhours_intake_agent").split("## Limits", 1)[1]
+    assert "word for word" in limits
+    assert "changing only the firm name" in limits
+    assert "reword" in limits
+    assert "Wording changes need" not in limits
+
+
+def test_retiring_an_agent_reads_every_routing_page_before_deleting() -> None:
+    guide = resource("synthflow://guide/workflows")
+    section = guide.split("### Retire an agent", 1)[1].split("\n## ", 1)[0]
+    limit = server.MAX_LIMIT
+    assert f"list_phone_numbers(page=1, limit={limit})" in section
+    assert "Read every page" in section
+    assert "until a page has fewer rows than limit" in section
+    stop = section.index("Stop without deleting")
+    for condition in (
+        "a number still points at the agent",
+        "a page fails",
+        "coverage is uncertain",
+        "the last page read was still full",
+        "has_more",
+    ):
+        assert stop < section.index(condition), condition
+    only = section.index("Only when every page has been read")
+    assert stop < only < section.index("delete_agent(")
+    # The old first-page-only check is gone.
+    assert "and check that no number still points at the agent" not in section
+    paging = guide.split("## Paging", 1)[1].split("\n## ", 1)[0]
+    assert "A partial read never supports a deletion" in paging
+    description = schemas_and_descriptions()["delete_agent"]
+    assert "every page of list_phone_numbers" in description
+
+
+def schemas_and_descriptions() -> dict[str, str]:
+    tools = served(lambda client: client.list_tools()).tools
+    return {tool.name: tool.description or "" for tool in tools}

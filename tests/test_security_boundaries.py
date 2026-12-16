@@ -107,13 +107,7 @@ def test_explicit_update_reaches_transport(monkeypatch, field, value):
     api._request = Mock(return_value={"ok": True})
     api.patch = Mock(return_value={"ok": True})
     monkeypatch.setattr(server, "SynthflowClient", lambda: api)
-    preview = invoke("update_agent", {"agent_id": "probe", field: value})
-    assert not preview.is_error, text(preview)
-    assert "confirmation_required" in text(preview)
-    assert not api._request.called and not api.patch.called
-    result = invoke(
-        "update_agent", {"agent_id": "probe", field: value, "confirm": True}
-    )
+    result = invoke("update_agent", {"agent_id": "probe", field: value})
     assert not result.is_error, text(result)
     assert api._request.called or api.patch.called
 
@@ -146,3 +140,144 @@ def test_real_setup_private_key_write(monkeypatch, tmp_path, fail_permissions):
             check.assert_called_once()
     finally:
         os.umask(old)
+
+
+# ---------------------------------------------------------------------------
+# HTTP 200 bodies that report a failure instead of a result
+# ---------------------------------------------------------------------------
+
+PLANTED = (
+    "PLANTED-ERROR-CODE-7731",
+    "Planted failure for Alice Example",
+    "/srv/private/planted/path",
+    "dummy-token-PLANTED-0001",
+)
+ERROR_ONLY_BODIES = [
+    pytest.param(
+        {
+            "error": {
+                "code": PLANTED[0],
+                "message": PLANTED[1],
+                "path": PLANTED[2],
+                "token": PLANTED[3],
+            }
+        },
+        id="nested-error",
+    ),
+    pytest.param(
+        {
+            "error": PLANTED[1],
+            "code": PLANTED[0],
+            "path": PLANTED[2],
+            "token": PLANTED[3],
+        },
+        id="flat-error",
+    ),
+    pytest.param(
+        {"errors": [{"code": PLANTED[0], "detail": PLANTED[1], "token": PLANTED[3]}]},
+        id="errors-list",
+    ),
+]
+FAILED_REPORT = (
+    "UPSTREAM_ERROR: Synthflow API error 200 (the vendor reported that the "
+    "operation failed). Check the arguments and the current state before retrying."
+)
+
+
+def _over(mode, action):
+    from mcp import Client
+
+    async def run():
+        async with Client(server.mcp, cache=None, mode=mode) as session:
+            return await action(session)
+
+    return asyncio.run(run())
+
+
+def _leaf_errors(error):
+    """Flatten the SDK's task-group wrapping down to the protocol errors."""
+    inner_errors = getattr(error, "exceptions", None)
+    if isinstance(inner_errors, (list, tuple)):
+        return [leaf for inner in inner_errors for leaf in _leaf_errors(inner)]
+    return [error]
+
+
+def _assert_nothing_planted(*surfaces):
+    combined = "\n".join(repr(surface) for surface in surfaces)
+    for marker in PLANTED:
+        assert marker not in combined
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+@pytest.mark.parametrize("body", ERROR_ONLY_BODIES)
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("who_am_i", {}),
+        ("list_calls", {}),
+        ("delete_agent", {"agent_id": "agent-1"}),
+    ],
+)
+def test_error_only_http_200_is_a_safe_tool_error(
+    mock_vendor, caplog, tool, arguments, body, mode
+):
+    import json
+    import logging
+
+    mock_vendor.fail(200, json.dumps(body))
+    caplog.set_level(logging.DEBUG)
+    result = _over(mode, lambda session: session.call_tool(tool, arguments))
+    assert result.is_error is True
+    assert text(result) == FAILED_REPORT
+    assert not result.structured_content
+    assert len(mock_vendor.requests) == 1
+    _assert_nothing_planted(result.content, result.structured_content, caplog.text)
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+@pytest.mark.parametrize("body", ERROR_ONLY_BODIES)
+@pytest.mark.parametrize(
+    ("uri", "direct"),
+    [
+        ("synthflow://agents", "agents_resource"),
+        ("synthflow://phone_numbers", "phone_numbers_resource"),
+    ],
+)
+def test_error_only_http_200_is_a_safe_resource_error(
+    mock_vendor, caplog, uri, direct, body, mode
+):
+    import json
+    import logging
+
+    from mcp.server.mcpserver.exceptions import ResourceError
+
+    mock_vendor.fail(200, json.dumps(body))
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(ResourceError) as caught:
+        getattr(server, direct)()
+    assert str(caught.value) == FAILED_REPORT
+    with pytest.raises(Exception) as wire:
+        _over(mode, lambda session: session.read_resource(uri))
+    leaves = _leaf_errors(wire.value)
+    assert [str(leaf) for leaf in leaves] == [FAILED_REPORT]
+    _assert_nothing_planted(caught.value, leaves, caplog.text)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"status": "ok", "response": {"assistants": []}, "error": None},
+        {"response": {"model_id": "synthetic"}, "error": "synthetic warning"},
+        {"model_id": "synthetic", "errors": ["synthetic"]},
+        {"success": True, "error": "synthetic"},
+        {"status": "ok", "response": {"answer": "synthetic"}},
+    ],
+)
+def test_error_field_beside_a_result_is_still_returned(mock_vendor, record):
+    import json
+
+    mock_vendor.fail(200, json.dumps(record))
+    assert client.SynthflowClient().who_am_i() == record
+    result = _over("auto", lambda session: session.call_tool("who_am_i", {}))
+    assert result.is_error is False
+    assert json.loads(text(result)) == record
