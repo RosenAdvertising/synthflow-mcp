@@ -11,9 +11,13 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from mcp import Client
+from mcp.server.context import ServerRequestContext
+from mcp.server.session import ServerSession
+from mcp.types import LATEST_PROTOCOL_VERSION, CallToolRequestParams, CallToolResult
 
 from synthflow_mcp import server
 
@@ -205,16 +209,21 @@ def test_undeclared_write_argument_is_refused_with_zero_requests(
 
 
 def test_undeclared_argument_is_refused_at_the_protocol_handler(mock_vendor) -> None:
-    from mcp.types import CallToolRequestParams
-
+    context = ServerRequestContext(
+        session=Mock(spec=ServerSession),
+        lifespan_context={},
+        protocol_version=LATEST_PROTOCOL_VERSION,
+        method="tools/call",
+    )
     result = asyncio.run(
         server.mcp._handle_call_tool(
-            None,
+            context,
             CallToolRequestParams(
                 name="delete_agent", arguments={"agent_id": "agent-1", "confirm": False}
             ),
         )
     )
+    assert isinstance(result, CallToolResult)
     assert result.is_error is True
     assert text(result) == server.UNKNOWN_ARGUMENT_MESSAGE
     assert mock_vendor.requests == []

@@ -63,6 +63,7 @@ def citations(text: str, tools: dict[str, dict[str, Any]]):
         assert end, f"unterminated call to {match[1]}"
         source = re.sub(r"<[^<>\n]+>", "...", text[match.end() - 1 : end])
         parsed = ast.parse("f" + source, mode="eval").body
+        assert isinstance(parsed, ast.Call), f"invalid call to {match[1]}"
         assert not parsed.args, f"{match[1]} must be cited with named arguments"
         yield match[1], [keyword.arg for keyword in parsed.keywords], parsed
 
@@ -169,6 +170,7 @@ def test_review_prompt_pages_agents_and_qualifies_partial_counts() -> None:
 
 def test_instructions_state_exact_scope_within_the_size_limits() -> None:
     text = server.mcp.instructions
+    assert text is not None
     lead = text.split("\n\n", 1)[0]
     assert len(lead) <= 512
     assert len(text) <= 4096 and len(text.encode()) <= 4096
@@ -266,10 +268,10 @@ def test_capabilities_follow_the_live_registry_and_constants(mock_vendor) -> Non
     server.mcp.add_tool(
         list_probe_items,
         annotations=server.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=False,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
         ),
     )
     try:

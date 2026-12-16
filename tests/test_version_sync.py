@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from mcp import Client
+from mcp.types import TextResourceContents
 
 import synthflow_mcp
 from synthflow_mcp import server
@@ -44,9 +45,11 @@ def served_versions(mode: str) -> tuple[str, str]:
         async with Client(server.mcp, cache=None, mode=mode) as client:
             info = client.server_info
             capabilities = await client.read_resource("synthflow://capabilities")
+            content = capabilities.contents[0]
+            assert isinstance(content, TextResourceContents)
             return (
                 info.version if info else "",
-                json.loads(capabilities.contents[0].text)["version"],
+                json.loads(content.text)["version"],
             )
 
     return asyncio.run(run())
