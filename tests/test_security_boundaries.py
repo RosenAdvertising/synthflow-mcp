@@ -6,21 +6,26 @@ import stat
 from unittest.mock import Mock
 
 import pytest
-from mcp.types import CallToolRequestParams
+from mcp import Client
+from mcp.types import CallToolResult, TextContent
 
 from synthflow_mcp import client, credentials, server
 
 
 def invoke(name, arguments):
-    return asyncio.run(
-        server.mcp._handle_call_tool(
-            None, CallToolRequestParams(name=name, arguments=arguments)
-        )
+    async def call():
+        async with Client(server.mcp, cache=None) as sdk_client:
+            return await sdk_client.call_tool(name, arguments)
+
+    result = asyncio.run(call())
+    assert isinstance(result, CallToolResult)
+    return result
+
+
+def text(result: CallToolResult) -> str:
+    return " ".join(
+        part.text for part in result.content if isinstance(part, TextContent)
     )
-
-
-def text(result):
-    return " ".join(part.text for part in result.content if hasattr(part, "text"))
 
 
 @pytest.mark.parametrize("existing", [False, True])

@@ -336,8 +336,7 @@ def test_outbound_and_widget_agents_keep_the_short_default(
 
 def blank_text(parameter: str) -> str:
     return (
-        f"VALIDATION_ERROR: Invalid argument '{parameter}'. "
-        "Supply a non-blank value."
+        f"VALIDATION_ERROR: Invalid argument '{parameter}'. Supply a non-blank value."
     )
 
 
@@ -370,7 +369,9 @@ WRITE_ARGUMENTS = {case[0]: case[1] for case in WRITES}
     BLANK,
     ids=[f"{tool}.{parameter}" for tool, parameter, _ in BLANK],
 )
-@pytest.mark.parametrize("blank", ["", "   ", "\n\t"], ids=["empty", "spaces", "newline"])
+@pytest.mark.parametrize(
+    "blank", ["", "   ", "\n\t"], ids=["empty", "spaces", "newline"]
+)
 def test_blank_required_argument_is_refused_before_any_request(
     mock_vendor, monkeypatch, tool, parameter, expected, blank
 ) -> None:
@@ -431,9 +432,7 @@ def test_invalid_input_is_refused_before_any_request(
 def test_provision_defaults_and_unset_call_fields(mock_vendor) -> None:
     provisioned = call("provision_phone_number", {})
     assert provisioned.is_error is False, text(provisioned)
-    called = call(
-        "initiate_call", {"agent_id": "agent-1", "to_number": "+15555550123"}
-    )
+    called = call("initiate_call", {"agent_id": "agent-1", "to_number": "+15555550123"})
     assert called.is_error is False, text(called)
     assert sent(mock_vendor) == [
         ("POST", "/numbers", {"country": "US"}),

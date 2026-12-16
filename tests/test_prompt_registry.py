@@ -130,13 +130,19 @@ def test_setup_prompt_requires_the_four_disclosure_lines_in_order(firm_name) -> 
     arguments = {"firm_name": firm_name} if firm_name else {}
     text = rendered("setup_offhours_intake_agent", arguments)
     firm = firm_name or "[Firm Name]"
-    lines = [line.replace("[Firm Name]", firm) for line in server.RECEPTIONIST_DISCLOSURE]
+    lines = [
+        line.replace("[Firm Name]", firm) for line in server.RECEPTIONIST_DISCLOSURE
+    ]
     assert len(lines) == 4
     positions = [text.index(f'"{line}"') for line in lines]
     assert positions == sorted(positions)
     assert positions[-1] < text.index("create_agent(")
     for index, needle in enumerate(
-        ["automated assistant", "cannot give legal advice", "attorney-client relationship"]
+        [
+            "automated assistant",
+            "cannot give legal advice",
+            "attorney-client relationship",
+        ]
     ):
         assert needle in lines[index]
     assert "may be recorded" in lines[3] and "call 911" in lines[3]
@@ -172,7 +178,10 @@ def test_instructions_state_exact_scope_within_the_size_limits() -> None:
     reads = [tool.name for tool in tools if tool.annotations.read_only_hint]
     deletes = [tool.name for tool in tools if tool.name.startswith("delete_")]
     writes = len(tools) - len(reads) - len(deletes)
-    assert f"{len(reads)} read tools, {writes} write tools and {len(deletes)} delete tool" in lead
+    assert (
+        f"{len(reads)} read tools, {writes} write tools and {len(deletes)} delete tool"
+        in lead
+    )
     assert deletes == ["delete_agent"] and "delete_agent" in lead
     assert "initiate_call places a real phone call at once" in lead
     assert "confirm" not in text.lower()
@@ -204,7 +213,9 @@ def test_instructions_state_exact_scope_within_the_size_limits() -> None:
     ("uri", "path"),
     [("synthflow://agents", "/assistants"), ("synthflow://phone_numbers", "/numbers")],
 )
-def test_live_resources_are_labeled_with_the_cap_they_apply(mock_vendor, uri, path) -> None:
+def test_live_resources_are_labeled_with_the_cap_they_apply(
+    mock_vendor, uri, path
+) -> None:
     listed = served(lambda client: client.list_resources()).resources
     description = next(item.description for item in listed if str(item.uri) == uri)
     assert description.startswith(f"First {server.RESOURCE_LIMIT} ")

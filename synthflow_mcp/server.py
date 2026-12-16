@@ -71,10 +71,7 @@ TOOL_GROUPS = {
 
 _ARGUMENT_SHAPES = {(name, "page"): "integer of at least 1" for name in LIST_TOOL_NAMES}
 _ARGUMENT_SHAPES.update(
-    {
-        (name, "limit"): f"integer between 1 and {MAX_LIMIT}"
-        for name in LIST_TOOL_NAMES
-    }
+    {(name, "limit"): f"integer between 1 and {MAX_LIMIT}" for name in LIST_TOOL_NAMES}
 )
 
 _CODED_ERRORS = (

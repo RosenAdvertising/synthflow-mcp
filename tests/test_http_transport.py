@@ -10,8 +10,9 @@ from typing import Any
 import httpx
 import pytest
 from mcp import Client
+from mcp.types import TextContent
 
-from synthflow_mcp import server
+from synthflow_mcp import __version__, server
 
 PROTOCOL_VERSION = "2026-07-28"
 PROTOCOL_VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion"
@@ -143,7 +144,9 @@ def test_read_tool_runs_over_http_against_vendor_stub(
     async def stdio_text() -> str:
         async with Client(server.mcp, cache=None) as client:
             result = await client.call_tool("who_am_i", {})
-        return str(result.content[0].text)
+        content = result.content[0]
+        assert isinstance(content, TextContent)
+        return content.text
 
     app = server.create_serve_app()
     response = asyncio.run(
@@ -440,6 +443,10 @@ def test_server_import_without_installed_distribution(
     def _missing(_name: str) -> str:
         raise importlib.metadata.PackageNotFoundError(_name)
 
-    monkeypatch.setattr(importlib.metadata, "version", _missing)
-    reloaded = importlib.reload(server)
-    assert reloaded.mcp is not None
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(importlib.metadata, "version", _missing)
+            reloaded = importlib.reload(server)
+            assert reloaded.mcp.version == __version__
+    finally:
+        importlib.reload(server)
