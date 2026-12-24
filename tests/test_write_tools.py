@@ -352,7 +352,8 @@ def blank_text(parameter: str) -> str:
 def blank_id(parameter: str) -> str:
     return (
         f"VALIDATION_ERROR: Invalid argument '{parameter}'. Use a non-empty plain "
-        "identifier (ASCII letters, digits, -, _, ., ~); not . or ..."
+        "identifier of at most 128 characters (ASCII letters, digits, -, _, ., ~); "
+        "not . or ..."
     )
 
 
