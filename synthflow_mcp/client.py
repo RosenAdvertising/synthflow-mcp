@@ -16,6 +16,8 @@ from synthflow_mcp import credentials
 BASE_URL = "https://api.us.synthflow.ai/v2"
 REQUEST_TIMEOUT = 30
 MAX_RETRY_WAIT = 60
+# Longest identifier accepted; anything longer is refused before a request.
+MAX_ID_LENGTH = 128
 logger = logging.getLogger(__name__)
 
 
@@ -36,11 +38,13 @@ class PathIdentifierError(ToolError, ValueError):
 def _path_id(value, parameter: str) -> str:
     """Validate a plain identifier before URL quoting or any HTTP request."""
     expected = (
-        "a non-empty plain identifier (ASCII letters, digits, -, _, ., ~); not . or .."
+        f"a non-empty plain identifier of at most {MAX_ID_LENGTH} characters "
+        "(ASCII letters, digits, -, _, ., ~); not . or .."
     )
     if (
         isinstance(value, bool)
         or not isinstance(value, (str, int))
+        or len(str(value)) > MAX_ID_LENGTH
         or str(value) in {".", ".."}
         or re.fullmatch(r"[A-Za-z0-9._~-]+", str(value)) is None
     ):
@@ -497,7 +501,7 @@ class SynthflowClient:
         # API requires model_id (the agent ID) as a mandatory query param.
         params: dict = {"page": page, "limit": limit}
         if agent_id:
-            params["model_id"] = agent_id
+            params["model_id"] = _path_id(agent_id, "agent_id")
         return self.get("/calls", params=params)
 
     def get_call(self, call_id):

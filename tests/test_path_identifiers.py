@@ -10,7 +10,9 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from synthflow_mcp.client import SynthflowClient
+from synthflow_mcp.client import PathIdentifierError, SynthflowClient
+
+MAX_ID_LENGTH = 128
 
 CASES = [
     ("get_agent", "agent_id"),
@@ -85,3 +87,38 @@ def test_normal_path_id_reaches_transport(method, parameter, value):
     calls = request.call_args_list
     assert calls
     assert any(str(value) in str(call) for call in calls)
+
+
+@pytest.mark.parametrize(("method", "parameter"), [*CASES, ("list_calls", "agent_id")])
+@pytest.mark.parametrize("length", [MAX_ID_LENGTH + 1, 100_000])
+def test_overlong_id_never_reaches_transport(method, parameter, length):
+    client, kwargs, request = client_and_arguments(method)
+    kwargs[parameter] = "a" * length
+    with pytest.raises(PathIdentifierError) as caught:
+        getattr(client, method)(**kwargs)
+    assert parameter in str(caught.value)
+    assert f"at most {MAX_ID_LENGTH} characters" in str(caught.value)
+    assert "aaa" not in str(caught.value)
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize(("method", "parameter"), [*CASES, ("list_calls", "agent_id")])
+def test_longest_allowed_id_reaches_transport(method, parameter):
+    client, kwargs, request = client_and_arguments(method)
+    kwargs[parameter] = "a" * MAX_ID_LENGTH
+    getattr(client, method)(**kwargs)
+    assert "a" * MAX_ID_LENGTH in str(request.call_args_list)
+
+
+@pytest.mark.parametrize("value", [".", "..", "../../x", "a?b", " "])
+def test_list_calls_filter_rejects_an_invalid_agent_id(value):
+    client, _, request = client_and_arguments("list_calls")
+    with pytest.raises(PathIdentifierError):
+        client.list_calls(agent_id=value)
+    request.assert_not_called()
+
+
+def test_list_calls_without_a_filter_still_sends_the_request():
+    client, _, request = client_and_arguments("list_calls")
+    client.list_calls()
+    assert request.call_args.kwargs["params"] == {"page": 1, "limit": 25}
